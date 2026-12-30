@@ -1,0 +1,146 @@
+name: Quality
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  source-and-local-host:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Preserve the supported minimum for the core; the host uses the exact development baseline.
+        profile: [minimum, canonical]
+    steps:
+      - name: Check out candidate source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.profile == 'minimum' && '26.13.0' || '' }}
+          node-version-file: ${{ matrix.profile == 'canonical' && '.node-version' || '' }}
+          package-manager-cache: false
+      - name: Install Clock from its lockfile
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm install --frozen-lockfile
+      - name: Build portable distribution
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm build
+      - name: Test Clock core
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm test
+      - name: Typecheck Clock core
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm typecheck
+      - name: Enforce host composition budget
+        if: matrix.profile == 'canonical'
+        run: node scripts/check-composition.mjs
+      - name: Install local minimal host from its lockfile
+        if: matrix.profile == 'canonical'
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm --dir examples/minimal-host install --frozen-lockfile
+      - name: Test Nuxt SSR and Nitro
+        if: matrix.profile == 'canonical'
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm --dir examples/minimal-host test
+      - name: Build minimal host
+        if: matrix.profile == 'canonical'
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm --dir examples/minimal-host build
+      - name: Typecheck minimal host
+        if: matrix.profile == 'canonical'
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm --dir examples/minimal-host typecheck
+
+  browsers:
+    needs: source-and-local-host
+    runs-on: ubuntu-latest
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/playwright
+    steps:
+      - name: Check out candidate source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install Clock from its lockfile
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm install --frozen-lockfile
+      - name: Build portable distribution
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm build
+      - name: Install minimal host from its lockfile
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm --dir examples/minimal-host install --frozen-lockfile
+      - name: Install Chromium, Firefox and WebKit
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm --dir examples/minimal-host exec playwright install --with-deps chromium firefox webkit
+      - name: Build minimal host
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm --dir examples/minimal-host build
+      - name: Hydrate identically in every supported browser
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm --dir examples/minimal-host test:browsers chromium firefox webkit
+
+  upstream-consumer:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: source-and-local-host
+    runs-on: ubuntu-latest
+    env:
+      HOST_DIR: /tmp/clock-upstream-host
+    steps:
+      - name: Check out accepted master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Prepare isolated independent consumer
+        shell: bash
+        run: |
+          mkdir -p "$HOST_DIR"
+          git archive HEAD:examples/minimal-host | tar -x -C "$HOST_DIR"
+          node -e '
+            const fs = require("node:fs")
+            const file = process.env.HOST_DIR + "/package.json"
+            const manifest = JSON.parse(fs.readFileSync(file, "utf8"))
+            manifest.dependencies["@nuxt-layers/clock"] = "github:nuxt-layers/clock#master"
+            fs.writeFileSync(file, JSON.stringify(manifest, null, 2) + "\n")
+          '
+          rm "$HOST_DIR/pnpm-lock.yaml"
+      - name: Resolve latest accepted Git-backed Clock
+        working-directory: ${{ env.HOST_DIR }}
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm install --no-frozen-lockfile
+      - name: Verify independent consumer frozen install
+        working-directory: ${{ env.HOST_DIR }}
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm install --frozen-lockfile
+      - name: Test independent SSR and Nitro consumption
+        working-directory: ${{ env.HOST_DIR }}
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm test
+      - name: Build independent consumer
+        working-directory: ${{ env.HOST_DIR }}
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm build
+      - name: Typecheck independent consumer
+        working-directory: ${{ env.HOST_DIR }}
+        run: npm exec --yes --package=corepack@0.36.0 -- corepack pnpm typecheck
+
+  # Stable required check for the master ruleset. Fail closed if any
+  # applicable dependency is failed, cancelled or unexpectedly skipped.
+  quality:
+    name: quality
+    if: ${{ always() }}
+    needs: [source-and-local-host, browsers, upstream-consumer]
+    runs-on: ubuntu-latest
+    env:
+      SOURCE_RESULT: ${{ needs.source-and-local-host.result }}
+      BROWSER_RESULT: ${{ needs.browsers.result }}
+      UPSTREAM_RESULT: ${{ needs.upstream-consumer.result }}
+      EVENT_NAME: ${{ github.event_name }}
+      EVENT_REF: ${{ github.ref }}
+    steps:
+      - name: Enforce all applicable quality gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$SOURCE_RESULT" = success
+          test "$BROWSER_RESULT" = success
+          if [[ "$EVENT_NAME" == push && "$EVENT_REF" == refs/heads/master ]]; then
+            test "$UPSTREAM_RESULT" = success
+          else
+            test "$UPSTREAM_RESULT" = skipped
+          fi
+          echo "PASS: all applicable Clock quality gates."

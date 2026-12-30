@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 410" role="img" aria-labelledby="title desc">
+<title id="title">Interpreting diagnostic sample states</title><desc id="desc">A successful request shows an observed sample. A failed request keeps a previous sample marked stale, or shows unavailable if no sample exists. Denied access clears all server values. None of these states certifies time quality.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#36546b"/></marker></defs>
+<style>text{font-family:system-ui,sans-serif;fill:#142c3e;font-size:17px}.heading{font-weight:700;font-size:20px}.box{fill:#f1f7fb;stroke:#36546b;stroke-width:2}.line{fill:none;stroke:#36546b;stroke-width:2;marker-end:url(#arrow)}</style>
+<rect width="780" height="410" rx="12" fill="white"/>
+
+<text x="26" y="36" class="heading">After a server sample request</text>
+<rect x="26" y="60" width="728" height="65" rx="10" class="box"/>
+<text x="46" y="88" class="heading">Success → observed</text>
+<text x="46" y="112">Show the last successful observation; refresh to sample again.</text>
+<rect x="26" y="140" width="728" height="65" rx="10" class="box"/>
+<text x="46" y="168" class="heading">Failure with an earlier sample → stale</text>
+<text x="46" y="192">Keep the earlier value clearly labelled; it is not current time.</text>
+<rect x="26" y="220" width="728" height="65" rx="10" class="box"/>
+<text x="46" y="248" class="heading">Failure without a sample → unavailable</text>
+<text x="46" y="272">Show no server reading; retry or contact the operator.</text>
+<rect x="26" y="300" width="728" height="65" rx="10" class="box"/>
+<text x="46" y="328" class="heading">Access refused → no access</text>
+<text x="46" y="352">Clear server values and preview preferences.</text>
+<text x="26" y="395">All readings remain not verified. Browser time is never a fallback.</text>
+</svg>
